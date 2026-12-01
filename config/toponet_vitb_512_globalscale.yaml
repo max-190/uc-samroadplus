@@ -5,10 +5,10 @@ NO_SAM: False
 
 SAM_VERSION: 'vit_b'
 SAM_CKPT_PATH: 'sam_ckpts/sam_vit_b_01ec64.pth'
-DATA_ROOT: '/data/Global-Scale'
+DATA_ROOT: '../Global-Scale'
 PATCH_SIZE: 512
 BATCH_SIZE: 16
-DATA_WORKER_NUM: 4 # 8 for single GPU, 4 for two GPUs 
+DATA_WORKER_NUM: 4 # 8 for single GPU, 4 for two GPUs
 TRAIN_EPOCHS: 150
 BASE_LR: 0.001
 FREEZE_ENCODER: False

@@ -2,6 +2,7 @@ import json
 import math
 import os
 import pickle
+from collections import OrderedDict
 
 import addict
 import cv2
@@ -9,16 +10,10 @@ import numpy as np
 import rtree
 import scipy
 import torch
-from torch.utils.data import Dataset
+from torch.utils.data import Dataset, Sampler
 
 import graph_utils
-import rtree
-import scipy
-import pickle
-import os
-import addict
-import json
-from collections import OrderedDict
+
 
 def read_rgb_img(path):
     bgr = cv2.imread(path)
@@ -114,7 +109,7 @@ class GraphLabelGenerator():
             # hack to insert single points
             self.graph_rtee.insert(i, (x, y, x, y))
         # kdtree for spherical query
-        self.graph_kdtree = scipy.spatial.KDTree(self.subdivide_points)
+        self.graph_kdtree = scipy.spatial.cKDTree(self.subdivide_points)
 
         # pre-exclude points near crossover points
         crossover_exclude_radius = 4
@@ -188,7 +183,7 @@ class GraphLabelGenerator():
 
         radius = self.config.NEIGHBOR_RADIUS
         max_nbr_queries = self.config.MAX_NEIGHBOR_QUERIES  # has to be greater than 1
-        nmsed_kdtree = scipy.spatial.KDTree(nmsed_points)
+        nmsed_kdtree = scipy.spatial.cKDTree(nmsed_points)
         sampled_points = self.subdivide_points[sample_indices, :]
         # [n_sample, n_nbr]
         # k+1 because the nearest one is always self
@@ -304,7 +299,7 @@ class SatMapDataset(Dataset):
             tile_paths.sort(key=lambda x: x[0])
             tile_indices = [idx for idx, _ in tile_paths]
             tile_dir_by_id = {idx: root for idx, root in tile_paths}
-                            
+
 
         elif self.config.DATASET == 'spacenet':
             self.IMAGE_SIZE = 400
@@ -351,8 +346,8 @@ class SatMapDataset(Dataset):
             self.image_cache = OrderedDict()
             self.graph_cache = OrderedDict()
 
-            self.image_cache_size = 16
-            self.graph_cache_size = 16
+            self.image_cache_size = 1
+            self.graph_cache_size = 2
 
             self.trainnum = list(range(len(self.tile_records)))
 
@@ -372,7 +367,7 @@ class SatMapDataset(Dataset):
             self.rgbs, self.keypoint_masks, self.road_masks  = [], [], []
             # For graph label generation.
             self.graph_label_generators = []
-            
+
             ##### FAST DEBUG
             if dev_run:
                 tile_indices = tile_indices[:4]
@@ -400,7 +395,7 @@ class SatMapDataset(Dataset):
                 if len(gt_graph_adj) == 0:
                     print(f'===== skipped empty tile {tile_idx} =====', flush=True)
                     continue
-               
+
                 rgb_img = read_rgb_img(rgb_path)
                 road_mask = cv2.imread(road_mask_path, cv2.IMREAD_GRAYSCALE)
                 keypoint_mask = cv2.imread(keypoint_mask_path, cv2.IMREAD_GRAYSCALE)
@@ -448,12 +443,14 @@ class SatMapDataset(Dataset):
             return len(self.eval_patches)
 
     def __getitem__(self, idx):
-        
+
         if self.split == 'train':
             if self.config.DATASET == 'globalscale' and self.lazy_load:
-                img_idx = np.random.randint(low=0, high=len(self.tile_records))
+                samples_per_tile = max(1, self.IMAGE_SIZE // self.config.PATCH_SIZE) ** 2
+                img_idx = idx // samples_per_tile
             else:
                 img_idx = np.random.randint(low=0, high=len(self.rgbs))
+
             begin_x = np.random.randint(low=self.sample_min, high=self.sample_max+1)
             begin_y = np.random.randint(low=self.sample_min, high=self.sample_max+1)
             end_x, end_y = begin_x + self.config.PATCH_SIZE, begin_y + self.config.PATCH_SIZE
@@ -485,8 +482,8 @@ class SatMapDataset(Dataset):
         # Sample graph labels from patch
         patch = ((begin_x, begin_y), (end_x, end_y))
         # points are img (x, y) inside the patch.
-        graph_points, topo_samples = graph_label_generator.sample_patch(patch, rot_index)        
-        pairs, connected, valid = zip(*topo_samples)  
+        graph_points, topo_samples = graph_label_generator.sample_patch(patch, rot_index)
+        pairs, connected, valid = zip(*topo_samples)
         # rgb: [H, W, 3] 0-255
         # masks: [H, W] 0-1
         return {
@@ -538,3 +535,34 @@ class SatMapDataset(Dataset):
             self.graph_cache.popitem(last=False)
 
         return generator
+
+
+class TileBatchSampler(Sampler):
+    def __init__(
+        self,
+        num_tiles: int,
+        samples_per_tile: int,
+        batch_size: int,
+    ):
+        self.num_tiles = num_tiles
+        self.samples_per_tile = samples_per_tile
+        self.batch_size = batch_size
+
+
+    def __iter__(self):
+        tile_order = torch.randperm(self.num_tiles).tolist()
+
+        for tile_idx in tile_order:
+            base_idx = tile_idx * self.samples_per_tile
+
+            for start in range(0, self.samples_per_tile, self.batch_size):
+                end = min(start + self.batch_size, self.samples_per_tile)
+
+                yield list(range(base_idx + start, base_idx + end))
+
+
+    def __len__(self):
+        batches_per_tile = math.ceil(
+            self.samples_per_tile / self.batch_size
+        )
+        return self.num_tiles * batches_per_tile

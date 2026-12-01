@@ -2,8 +2,6 @@
 import numpy as np
 import torch
 
-from model import extract_point
-
 
 def _extract_point_uniform(x1,y1,x2,y2,image,num_points):
     H, W = image.shape[-2:]

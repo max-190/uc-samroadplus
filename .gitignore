@@ -8,6 +8,9 @@ models/
 cityscale/
 spacenet/
 globalscale/
+sam/
+sam_ckpts/
 .vscode/
 .idea/
 .DS_Store
+__pycache__/

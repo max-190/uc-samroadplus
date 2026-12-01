@@ -6,7 +6,7 @@ import numpy as np
 import tcod
 import torch
 from skimage.draw import line
-from sklearn.neighbors import KDTree
+from scipy.spatial import cKDTree
 from torch.utils.data import Dataset
 
 from graph_utils import nms_points
@@ -150,7 +150,7 @@ def extract_graph_astar(keypoint_mask, road_mask, config):
     # cv2.imwrite('astar_cost_dbg.png', viz_cost_field)
     pathfinder = tcod.path.AStar(cost_field)
 
-    tree = KDTree(kps)
+    tree = cKDTree(kps)
     graph = nx.Graph()
     checked = set()
     for p in kps:

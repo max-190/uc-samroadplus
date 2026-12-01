@@ -574,7 +574,7 @@ def nms_points(points, scores, radius, return_indices=False):
     sorted_points = points[sorted_indices, :]
     sorted_scores = scores[sorted_indices]
     kept = np.ones(sorted_indices.shape[0], dtype=bool)
-    tree = scipy.spatial.KDTree(sorted_points)
+    tree = scipy.spatial.cKDTree(sorted_points)
     for idx, p in enumerate(sorted_points):
         if not kept[idx]:
             continue

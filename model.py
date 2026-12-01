@@ -25,7 +25,7 @@ from torchmetrics.classification import (
 )
 
 import extended_line
-import vitdet
+# import vitdet
 
 
 def find_highest_mask_point(x, y, mask, device='cuda'):
@@ -139,6 +139,7 @@ class TopoNet(nn.Module):
 
             case _:
                 warnings.warn(f"Extended line sampling strategy '{self.config.EXTENDED_LINE_SAMPLING_STRATEGY}' not defined; continue with 'uniform'.", UserWarning)
+                self.extend_line_fn = extended_line.uniform
 
     def forward(self, points, point_features,graph_points,point_features_o, pairs, pairs_valid,mask_scores):
         # points: [B, N_points, 2]
@@ -277,7 +278,7 @@ class SAMRoadplus(pl.LightningModule):
         self.register_buffer("pixel_std", torch.Tensor([58.395, 57.12, 57.375]).view(-1, 1, 1), False)
         if self.config.NO_SAM:
             ### im1k + mae pre-trained vitb
-            self.image_encoder = vitdet.VITBEncoder(image_size=image_size, output_feature_dim=prompt_embed_dim)
+            # self.image_encoder = vitdet.VITBEncoder(image_size=image_size, output_feature_dim=prompt_embed_dim)
             self.matched_param_names = self.image_encoder.matched_param_names
         else:
             ### SAM vitb
@@ -534,7 +535,7 @@ class SAMRoadplus(pl.LightningModule):
             viz_gt_keypoint = keypoint_mask[:max_viz_num, ...]
             viz_gt_road = road_mask[:max_viz_num, ...]
 
-            
+
             # columns = ['rgb', 'gt_keypoint', 'gt_road', 'pred_keypoint', 'pred_road']
             # data = [[wandb.Image(x.cpu().numpy()) for x in row] for row in list(zip(viz_rgb, viz_gt_keypoint, viz_gt_road, viz_pred_road , viz_pred_keypoint))]
             # self.logger.log_table(key='viz_table', columns=columns, data=data)
