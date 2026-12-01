@@ -67,45 +67,166 @@ def find_highest_mask_point(x, y, mask, device='cuda'):
 
 class BilinearSampler(nn.Module):
     def __init__(self, config):
-        super(BilinearSampler, self).__init__()
+        super().__init__()
         self.config = config
 
+        # Match the existing implementation:
+        # x_min = x - 2
+        # x_max = x + 2  (exclusive)
+        # y_min = y - 2
+        # y_max = y + 2  (exclusive)
+        #
+        # Only offsets within a Euclidean radius of 2 are included.
+        offsets = [
+            (dx, dy)
+            for dx in range(-2, 2)
+            for dy in range(-2, 2)
+            if dx * dx + dy * dy <= 4
+        ]
 
-    def forward(self, feature_maps, sample_points,mask_scores):
+        self.register_buffer(
+            "offsets",
+            torch.tensor(offsets, dtype=torch.long),
+            persistent=False,
+        )
+
+    def forward(self, feature_maps, sample_points, mask_scores):
         """
-        Args:
-            feature_maps (Tensor): The input feature tensor of shape [B, D, H, W].
-            sample_points (Tensor): The 2D sample points of shape [B, N_points, 2],
-                                    each point in the range [-1, 1], format (x, y).
+        feature_maps: [B, D, H, W]
+        sample_points: [B, N, 2]
+        mask_scores: [B, C, mask_H, mask_W]
+
         Returns:
-            Tensor: Sampled feature vectors of shape [B, N_points, D].
+            sampled_features_target: [B, N, D]
+            target_points: [B, N, 2]
+            sampled_features_source: [B, N, D]
         """
-        B, D, H, W = feature_maps.shape#[16, 256, 32, 32]
-        batch_size, N_points, _ = sample_points.shape
 
-        target_new_points = torch.zeros_like(sample_points).cuda()
-        for batch_index in range(batch_size):
-            for point_index in range(N_points):
-                x, y = sample_points[batch_index, point_index]
-                if (x.item(), y.item()) == (0, 0):
-                    target_new_points[batch_index, point_index] = torch.tensor([x, y])
-                else:
-                    current_mask = mask_scores[batch_index]#torch.Size([16, 3, 512, 512]
-                    x_new,y_new = find_highest_mask_point(x, y, current_mask)
-                    target_new_points[batch_index, point_index] = torch.tensor([x_new, y_new], dtype=torch.float32)
-        point = target_new_points
+        B, D, H, W = feature_maps.shape
+        mask_H, mask_W = mask_scores.shape[-2:]
 
-        target_new_points = (target_new_points / self.config.PATCH_SIZE) * 2.0 - 1.0
-        target_new_points = target_new_points.unsqueeze(2)
-        sampled_features = F.grid_sample(feature_maps, target_new_points, mode='bilinear', align_corners=False)
-        sampled_features_target = sampled_features.squeeze(dim=-1).permute(0, 2, 1)#get target_features
+        # Convert coordinates to integers, matching Python int()
+        # for the non-negative coordinates used by this dataset.
+        coords = torch.trunc(sample_points).long()
 
-        sample_points = (sample_points / self.config.PATCH_SIZE) * 2.0 - 1.0
-        sample_points = sample_points.unsqueeze(2)
-        sampled_features_o = F.grid_sample(feature_maps, sample_points, mode='bilinear', align_corners=False)
-        sampled_features_source = sampled_features_o.squeeze(dim=-1).permute(0, 2, 1)#get source_features
+        x = coords[..., 0].clamp(0, mask_H)
+        y = coords[..., 1].clamp(0, mask_W)
 
-        return sampled_features_target,point,sampled_features_source
+        # Reconstruct the original search-window boundaries.
+        x_min = (x - 2).clamp(min=0)
+        x_max = (x + 2).clamp(max=mask_H)
+
+        y_min = (y - 2).clamp(min=0)
+        y_max = (y + 2).clamp(max=mask_W)
+
+        offsets = self.offsets
+
+        # Candidate coordinates: [B, N, K]
+        candidate_x = x.unsqueeze(-1) + offsets[:, 0]
+        candidate_y = y.unsqueeze(-1) + offsets[:, 1]
+
+        # Ignore candidates outside the original search window.
+        valid = (
+            (candidate_x >= x_min.unsqueeze(-1))
+            & (candidate_x < x_max.unsqueeze(-1))
+            & (candidate_y >= y_min.unsqueeze(-1))
+            & (candidate_y < y_max.unsqueeze(-1))
+        )
+
+        # Clamp coordinates for safe indexing. Invalid candidates
+        # are subsequently excluded from the maximum.
+        safe_x = candidate_x.clamp(0, mask_H - 1)
+        safe_y = candidate_y.clamp(0, mask_W - 1)
+
+        # Same score as the original implementation:
+        # mask_scores[1] + mask_scores[0].
+        score_map = mask_scores[:, 0] + mask_scores[:, 1]
+
+        batch_indices = torch.arange(
+            B,
+            device=mask_scores.device,
+        ).view(B, 1, 1)
+
+        candidate_scores = score_map[
+            batch_indices,
+            safe_x,
+            safe_y,
+        ]
+
+        candidate_scores = candidate_scores.masked_fill(
+            ~valid,
+            torch.finfo(candidate_scores.dtype).min,
+        )
+
+        # First maximum wins, preserving the original row-major
+        # tie-breaking order.
+        best_idx = candidate_scores.argmax(dim=-1)
+
+        best_x = torch.gather(
+            candidate_x,
+            dim=-1,
+            index=best_idx.unsqueeze(-1),
+        ).squeeze(-1)
+
+        best_y = torch.gather(
+            candidate_y,
+            dim=-1,
+            index=best_idx.unsqueeze(-1),
+        ).squeeze(-1)
+
+        target_points = torch.stack(
+            [best_x, best_y],
+            dim=-1,
+        ).to(dtype=sample_points.dtype)
+
+        # Preserve the special treatment of (0, 0).
+        zero_points = (
+            sample_points == 0
+        ).all(dim=-1, keepdim=True)
+
+        target_points = torch.where(
+            zero_points,
+            sample_points,
+            target_points,
+        )
+
+        # Sample target features.
+        target_grid = (
+            target_points / self.config.PATCH_SIZE
+        ) * 2.0 - 1.0
+
+        target_grid = target_grid.unsqueeze(2)
+
+        sampled_target = F.grid_sample(
+            feature_maps,
+            target_grid,
+            mode="bilinear",
+            align_corners=False,
+        )
+
+        sampled_target = (
+            sampled_target.squeeze(-1).permute(0, 2, 1)
+        )
+
+        # Sample source features at the original coordinates.
+        source_grid = (
+            sample_points / self.config.PATCH_SIZE
+        ) * 2.0 - 1.0
+
+        source_grid = source_grid.unsqueeze(2)
+
+        sampled_source = F.grid_sample(
+            feature_maps,
+            source_grid,
+            mode="bilinear",
+            align_corners=False,
+        )
+
+        sampled_source = (
+            sampled_source.squeeze(-1).permute(0, 2, 1)
+        )
+
+        return sampled_target, target_points, sampled_source
 
 
 class TopoNet(nn.Module):
