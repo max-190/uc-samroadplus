@@ -11,6 +11,7 @@ import rtree
 import scipy
 import torch
 from torch.utils.data import Dataset, Sampler
+from tqdm import tqdm
 
 import graph_utils
 
@@ -103,11 +104,10 @@ class GraphLabelGenerator():
         self.subdivide_points = np.array(self.full_graph_subdivide.vs['point'])
         # pre-build spatial index
         # rtree for box queries
-        self.graph_rtee = rtree.index.Index()
-        for i, v in enumerate(self.subdivide_points):
-            x, y = v
-            # hack to insert single points
-            self.graph_rtee.insert(i, (x, y, x, y))
+        self.graph_rtee = rtree.index.Index(
+            ((i, (float(x), float(y), float(x), float(y)), None,)
+                for i, (x, y) in enumerate(self.subdivide_points))
+        )
         # kdtree for spherical query
         self.graph_kdtree = scipy.spatial.cKDTree(self.subdivide_points)
 
@@ -323,7 +323,7 @@ class SatMapDataset(Dataset):
 
             self.tile_records = []
             for tile_idx, tile_dir in tile_paths:
-                if tile_idx % 10 == 0:
+                if tile_idx % 100 == 0:
                     print(f'checking tile {tile_idx}', flush=True)
 
                 record = {
@@ -347,9 +347,29 @@ class SatMapDataset(Dataset):
             self.graph_cache = OrderedDict()
 
             self.image_cache_size = 1
-            self.graph_cache_size = 2
 
             self.trainnum = list(range(len(self.tile_records)))
+
+            # Majority of lazy-loading time is spent making graph label generators.
+            # Precompute those as they're likely a fraction of the space.
+            # TODO: still takes ~20mins. Maybe see if we can compute once and load from disk?
+            self.graph_label_generators = []
+            for tile_idx in tqdm(tile_indices):
+                if self.config.DATASET == 'globalscale':
+                    tile_dir = tile_dir_by_id[tile_idx]
+                    graph_path = os.path.join(tile_dir, f'region_{tile_idx}_refine_gt_graph.p')
+                else:
+                    graph_path = gt_graph_pattern.format(tile_idx)
+
+                with open(graph_path, 'rb') as f:
+                    gt_graph_adj = pickle.load(f)
+
+                if len(gt_graph_adj) == 0:
+                    print(f'===== skipped empty tile {tile_idx} =====', flush=True)
+                    continue
+
+                graph_label_generator = GraphLabelGenerator(self.config, gt_graph_adj, coord_transform)
+                self.graph_label_generators.append(graph_label_generator)
 
         else:
             if self.config.DATASET == 'globalscale':
@@ -430,13 +450,7 @@ class SatMapDataset(Dataset):
 
     def __len__(self):
         if self.split == 'train':
-            if self.config.DATASET == 'cityscale':
-                num_patches_per_image = max(1, int(self.IMAGE_SIZE / self.config.PATCH_SIZE)) ** 2
-                return len(self.trainnum) * num_patches_per_image
-            elif self.config.DATASET == 'spacenet':
-                num_patches_per_image = max(1, int(self.IMAGE_SIZE / self.config.PATCH_SIZE)) ** 2
-                return len(self.trainnum) * num_patches_per_image
-            elif self.config.DATASET == 'globalscale':
+            if self.config.DATASET in ['cityscale', 'spacenet', 'globalscale']:
                 num_patches_per_image = max(1, int(self.IMAGE_SIZE / self.config.PATCH_SIZE)) ** 2
                 return len(self.trainnum) * num_patches_per_image
         else:
@@ -460,13 +474,13 @@ class SatMapDataset(Dataset):
         # Crop patch imgs and masks
         if self.config.DATASET == 'globalscale' and self.lazy_load:
             rgb_img, keypoint_mask_img, road_mask_img = (self._get_tile_images(img_idx))
-            graph_label_generator = self._get_graph_generator(img_idx)
 
         else:
             rgb_img = self.rgbs[img_idx]
             keypoint_mask_img = self.keypoint_masks[img_idx]
             road_mask_img = self.road_masks[img_idx]
-            graph_label_generator = self.graph_label_generators[img_idx]
+
+        graph_label_generator = self.graph_label_generators[img_idx]
 
         rgb_patch = rgb_img[begin_y:end_y, begin_x:end_x, :]
         keypoint_mask_patch = keypoint_mask_img[begin_y:end_y, begin_x:end_x]
@@ -520,21 +534,7 @@ class SatMapDataset(Dataset):
 
 
     def _get_graph_generator(self, img_idx):
-        if img_idx in self.graph_cache:
-            self.graph_cache.move_to_end(img_idx)
-            return self.graph_cache[img_idx]
-
-        record = self.tile_records[img_idx]
-        with open(record['graph'], 'rb') as f:
-            gt_graph_adj = pickle.load(f)
-
-        generator = GraphLabelGenerator(self.config,gt_graph_adj, lambda v: v[:, ::-1])
-        self.graph_cache[img_idx] = generator
-
-        if len(self.graph_cache) > self.graph_cache_size:
-            self.graph_cache.popitem(last=False)
-
-        return generator
+        return self.graph_label_generators[img_idx]
 
 
 class TileBatchSampler(Sampler):
