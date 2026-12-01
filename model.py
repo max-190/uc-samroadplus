@@ -540,6 +540,8 @@ class SAMRoadplus(pl.LightningModule):
 
             self.matched_param_names = set(matched_names)
             self.load_state_dict(state_dict_to_load, strict=False)
+
+
     def resize_sam_pos_embed(self, state_dict, image_size, vit_patch_size, encoder_global_attn_indexes):
         new_state_dict = {k : v for k, v in state_dict.items()}
         pos_embed = new_state_dict['image_encoder.pos_embed']

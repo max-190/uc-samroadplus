@@ -85,7 +85,7 @@ if __name__ == "__main__":
             num_workers=config.DATA_WORKER_NUM,
             pin_memory=True,
             persistent_workers=True,
-            prefetch_factor=1,
+            prefetch_factor=2,
             collate_fn=graph_collate_fn,
             batch_sampler=sampler
         )
@@ -99,7 +99,7 @@ if __name__ == "__main__":
             num_workers=config.DATA_WORKER_NUM,
             pin_memory=True,
             persistent_workers=True,
-            prefetch_factor=1,
+            prefetch_factor=2,
             collate_fn=graph_collate_fn,
         )
 
@@ -110,7 +110,7 @@ if __name__ == "__main__":
         num_workers=config.DATA_WORKER_NUM,
         pin_memory=True,
         persistent_workers=True,
-        prefetch_factor=1,
+        prefetch_factor=2,
         collate_fn=graph_collate_fn,
     )
     checkpoint_callback = ModelCheckpoint(dirpath="./checkpoints", every_n_epochs=1, save_top_k=-1)
