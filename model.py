@@ -253,14 +253,13 @@ class TopoNet(nn.Module):
             self.transformer_encoder = nn.TransformerEncoder(encoder_layer, num_layers=self.num_attn_layers)
         self.output_proj = nn.Linear(self.hidden_dim, 1)
 
-        # TODO: Set extended line sampling function
-        match self.config.EXTENDED_LINE_SAMPLING_STRATEGY:
-            case "uniform":
-                self.extend_line_fn = extended_line.uniform
+        strategy_name = self.config.EXTENDED_LINE_SAMPLING_STRATEGY
+        if self.config.EXTENDED_LINE_SAMPLING_STRATEGY not in extended_line.SAMPLING_STRATEGIES:
+            available = list(extended_line.SAMPLING_STRATEGIES.keys())
 
-            case _:
-                warnings.warn(f"Extended line sampling strategy '{self.config.EXTENDED_LINE_SAMPLING_STRATEGY}' not defined; continue with 'uniform'.", UserWarning)
-                self.extend_line_fn = extended_line.uniform
+            raise ValueError(f"Unknown extended-line sampling strategy: {strategy_name}. Available strategies: {available}")
+
+        self.extend_line_fn = extended_line.SAMPLING_STRATEGIES[strategy_name]
 
     def forward(self, points, point_features,graph_points,point_features_o, pairs, pairs_valid,mask_scores):
         # points: [B, N_points, 2]

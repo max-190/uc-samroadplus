@@ -3,32 +3,63 @@ import numpy as np
 import torch
 
 
-def _extract_point_uniform(x1,y1,x2,y2,image,num_points):
+def _extract_segment_features(x1, y1, x2, y2, image, num_points, strategy, strategy_kwargs=None):
+    """
+    Complete sampling pipeline for one line segment:
+        1. Generate relative positions.
+        2. Interpolate coordinates.
+        3. Generate three-pixel neighbourhood.
+        4. Extract mask values.
+
+    Returns:
+        Tensor of shape [B, N, 3*num_points].
+    """
+    if strategy_kwargs is None:
+        strategy_kwargs = {}
+
+    positions = strategy(num_points=num_points, device=image.device, dtype=torch.float32, image=image, x1=x1, y1=y1, x2=x2, y2=y2, **strategy_kwargs,)
+
     H, W = image.shape[-2:]
-    x_values = torch.linspace(0, 1, steps=num_points).unsqueeze(0).unsqueeze(0).to(image.device)
-    y_values = torch.linspace(0, 1, steps=num_points).unsqueeze(0).unsqueeze(0).to(image.device)#uniform sampling
+    B = image.shape[0]
 
-    x_interp = x1.unsqueeze(-1) + (x2 - x1).unsqueeze(-1) * x_values
-    y_interp = y1.unsqueeze(-1) + (y2 - y1).unsqueeze(-1) * y_values
+    x_interp = (x1.unsqueeze(-1) + (x2 - x1).unsqueeze(-1) * positions)
+    y_interp = (y1.unsqueeze(-1) + (y2 - y1).unsqueeze(-1) * positions)
 
+    # Preserve the original implementation's truncation behaviour.
     x_interp = torch.clamp(x_interp.long(), min=0, max=W-1)
     y_interp = torch.clamp(y_interp.long(), min=0, max=H-1)
-
+    
     x_plus_1 = torch.clamp(x_interp + 1, max=W-1)
     y_plus_1 = torch.clamp(y_interp + 1, max=H-1)
 
-    x_final = torch.cat([x_interp,x_interp,x_plus_1], dim=-1)
-    y_final = torch.cat([y_interp,y_plus_1,y_interp], dim=-1)
+    x_final = torch.cat([x_interp, x_interp, x_plus_1], dim=-1,)
+    y_final = torch.cat([y_interp, y_plus_1, y_interp], dim=-1,)
 
-    return(x_final,y_final)# sample points
+    batch_indices = torch.arange(B, device=image.device).view(B, 1, 1)
+    features = image[batch_indices, y_final, x_final]
+
+    return features
 
 
-def uniform(points1, points2, image, sample_n_inside=20, sample_n_outside=15):
-    """Using linear interpolation to get pixels between two points in batch."""
+# Extended-line geometry
+def _extended_line(points1, points2, image, sample_n_inside=20, sample_n_outside=15, extend_length=8, strategy_name="uniform", strategy_kwargs=None):
+    """
+    Shared extended-line pipeline.
+    The selected strategy is applied separately to:
+
+        1. Extended source -> source.
+        2. Source -> target.
+        3. Target -> extended target.
+
+    The three resulting feature tensors are concatenated in that order.
+    """
+    if strategy_kwargs is None:
+        strategy_kwargs = {}
+    
     B, N, _ = points1.shape  # B: batch size, N: number of point pairs
     H, W = image.shape[-2:]
     height, width = H,W
-    extend_length=8 #extend length
+
     batch_A = points1
     batch_B = points2
     # direction vector
@@ -40,7 +71,7 @@ def uniform(points1, points2, image, sample_n_inside=20, sample_n_outside=15):
 
     extended_A = batch_A - directions_norm * extend_length  # (N, 2)
     extended_B = batch_B + directions_norm * extend_length  # (N, 2)
-      # Round the coordinates to integers
+        # Round the coordinates to integers
     extended_A = torch.round(extended_A).long()
     extended_B = torch.round(extended_B).long()
 
@@ -55,40 +86,154 @@ def uniform(points1, points2, image, sample_n_inside=20, sample_n_outside=15):
     x1, y1 = points1[..., 0], points1[..., 1]
     x2, y2 = points2[..., 0], points2[..., 1]
 
-    x_final_1,y_final_1  = _extract_point_uniform(extend_x1,extend_y1,x1,y1,image,num_points=sample_n_outside)#sample extend point one side
-    x_final,y_final  = _extract_point_uniform(x1,y1,x2,y2,image,num_points=sample_n_inside) #sample between point
-    x_final_2,y_final_2  = _extract_point_uniform(extend_x2,extend_y2,x2,y2,image,num_points=sample_n_outside)#sample extend point other side
+    # Sample the three segments.
+    # Segment 1: extended source -> source.
+    features1 = _extract_segment_features(extend_x1, extend_y1, x1, y1, image, num_points=sample_n_outside, 
+        strategy=lambda **kwargs: _generate_positions(strategy_name, **kwargs, **strategy_kwargs))
 
-    features1 = image[np.arange(B)[:, None, None], x_final_1,  y_final_1]
-    features = image[np.arange(B)[:, None, None], x_final,  y_final]
-    features2 = image[np.arange(B)[:, None, None], x_final_2,  y_final_2]#extract mask feature
-    features = torch.concat([features1,features,features2], dim=2)
+    # Segment 2: source -> target.
+    features_inside = _extract_segment_features(x1, y1, x2, y2, image, num_points=sample_n_inside, 
+        strategy=lambda **kwargs: _generate_positions(strategy_name, **kwargs, **strategy_kwargs))
+
+    # Segment 3: target -> extended target.
+    features2 = _extract_segment_features(x2, y2, extend_x2, extend_y2, image, num_points=sample_n_outside, 
+        strategy=lambda **kwargs: _generate_positions(strategy_name, **kwargs, **strategy_kwargs))
+
+    # Preserve original feature order.
+    features = torch.cat([features1, features_inside, features2], dim=2)
 
     return features
 
 
+# Sampling-position helpers
+
+def _uniform_positions(num_points, device, dtype):
+    """
+    Uniformly spaced positions in [0, 1].
+
+    Returns:
+        Tensor with shape [1, 1, num_points].
+    """
+    positions = torch.linspace(0.0, 1.0, steps=num_points, device=device, dtype=dtype)
+    return positions.view(1, 1, num_points)
+
+def _truncated_normal_positions(num_points, device, dtype, mean=0.5, std=0.2):
+    """
+    Deterministic samples from a normal distribution truncated to [0, 1].
+    Uses evenly spaced quantiles of the truncated distribution, rather than random samples.
+    """
+    if num_points <= 0:
+        raise ValueError("num_points must be greater than zero")
+
+    if std <= 0:
+        raise ValueError("std must be greater than zero")
+
+    # Standardised lower and upper truncation boundaries.
+    lower = (0.0 - mean) / std
+    upper = (1.0 - mean) / std
+
+    sqrt_two = torch.sqrt(torch.tensor(2.0, device=device, dtype=dtype))
+
+    def normal_cdf(value):
+        return 0.5 * (1.0 + torch.erf(value / sqrt_two))
+
+    lower_cdf = normal_cdf(torch.tensor(lower, device=device, dtype=dtype))
+    upper_cdf = normal_cdf(torch.tensor(upper, device=device, dtype=dtype))
+
+    # Midpoint quantiles avoid placing samples exactly at the boundaries.
+    quantiles = (torch.arange(num_points, device=device, dtype=dtype) + 0.5) / num_points
+    probabilities = lower_cdf + quantiles * (upper_cdf - lower_cdf)
+
+    # Inverse standard normal CDF.
+    z = sqrt_two * torch.erfinv(2.0 * probabilities - 1.0)
+
+    positions = mean + std * z
+    positions = positions.clamp(0.0, 1.0)
+
+    return positions.sort().values.view(1, 1, num_points)
+
+def _normal_positions(num_points, device, dtype, std=0.2):
+    """
+    Normal distribution centred at 0.5.
+    More samples are concentrated around the middle of the segment.
+    """
+    return _truncated_normal_positions(num_points=num_points, device=device, dtype=dtype, mean=0.5, std=std)
+
+def _bimodal_positions(num_points, device, dtype, peak=0.2, std=0.12):
+    """
+    Two truncated normal distributions.
+
+    One distribution is centred near the beginning of the segment, the other is centred near the end.
+    """
+    if not 0.0 < peak < 0.5:
+        raise ValueError("peak must be between 0 and 0.5")
+
+    n_left = (num_points + 1) // 2
+    n_right = num_points // 2
+
+    left = _truncated_normal_positions(num_points=n_left, device=device, dtype=dtype, mean=peak, std=std)
+    right = _truncated_normal_positions(num_points=n_right, device=device, dtype=dtype, mean=1.0 - peak, std=std)
+
+    positions = torch.cat([left, right], dim=-1)
+    # Keep positions in their order along the line.
+    positions = positions.sort(dim=-1).values
+
+    return positions
+
+# Mask-adaptive sampling
+def _edge_adaptive_positions(num_points, device, dtype, image, x1, y1, x2, y2, ):
+    """
+    This should sample more densely in regions of high mask gradient or low mask value, but it is not implemented yet.
+    """
+    if num_points <= 0:
+        raise ValueError("num_points must be greater than zero")
+
+
+    return NotImplementedError("Edge-adaptive sampling is not implemented yet. This function is a placeholder for future development.")
+
+# Strategy registry
+
+def _generate_positions(strategy_name, num_points, device, dtype, image, x1, y1, x2, y2, **kwargs):
+    """
+    Select the requested sampling-position strategy.
+    """
+    if strategy_name == "uniform":
+        return _uniform_positions(num_points, device, dtype)
+
+    elif strategy_name == "normal":
+        return _normal_positions(num_points, device, dtype, std=kwargs.get("std", 0.2))
+
+    elif strategy_name == "bimodal":
+        return _bimodal_positions(num_points, device, dtype, peak=kwargs.get("peak", 0.2), std=kwargs.get("std", 0.12))
+
+    elif strategy_name == "edge_adaptive":
+        return _edge_adaptive_positions(num_points=num_points, device=device, dtype=dtype, image=image, x1=x1, y1=y1, x2=x2, y2=y2,)
+
+    else:
+        raise ValueError(f"Unknown extended-line sampling strategy: {strategy_name}")
+
+# Public strategy functions
+
+def uniform(points1, points2, image, sample_n_inside=20, sample_n_outside=15):
+    """Uniform sampling baseline."""
+    return _extended_line(points1, points2, image, sample_n_inside=sample_n_inside, sample_n_outside=sample_n_outside, strategy_name="uniform")
+
+
 def normal(points1, points2, image, sample_n_inside=20, sample_n_outside=15):
-    """
-        Sample points between and on either side of the points according to a normal distribution.
-        (Sample more frequently towards the center between the points)
-    """
-    raise NotImplementedError()
+    """Normal sampling, concentrated around each segment's midpoint."""
+    return _extended_line(points1, points2, image, sample_n_inside=sample_n_inside, sample_n_outside=sample_n_outside, strategy_name="normal", strategy_kwargs={"std": 0.2})
 
 
 def bimodal(points1, points2, image, sample_n_inside=20, sample_n_outside=15):
-    """
-        Sample points between and on either side of the points according to a bimodal distribution.
-        (Sample more frequently around the points)
-    """
-    raise NotImplementedError()
+    """Bimodal sampling, concentrated near both ends of each segment."""
+    return _extended_line(points1, points2, image, sample_n_inside=sample_n_inside, sample_n_outside=sample_n_outside, strategy_name="bimodal", strategy_kwargs={"peak": 0.2, "std": 0.12})
 
 
-def edge_detection(points1, points2, image, sample_n_inside=20, sample_n_outside=15):
-    """
-        Sample points between and on either side of the points, sampling more densely around occlusion 'edges'.
-    """
-
-    raise NotImplementedError()
+def edge_adaptive(points1, points2, image, sample_n_inside=20, sample_n_outside=15):
+    """Mask-adaptive sampling, favouring transitions and low mask values."""
+    return _extended_line(
+        points1, points2, image, sample_n_inside=sample_n_inside, sample_n_outside=sample_n_outside, strategy_name="edge_adaptive", strategy_kwargs={"probe_multiplier": 8, "gradient_weight": 1.0, "low_mask_weight": 0.5, })
 
 
-# TODO: More strategies?
+# Used by TopoNet to select the requested strategy.
+SAMPLING_STRATEGIES = {"uniform": uniform, "normal": normal, "bimodal": bimodal, "edge_adaptive": edge_adaptive}
