@@ -71,9 +71,12 @@ def _extended_line(points1, points2, image, sample_n_inside=20, sample_n_outside
 
     extended_A = batch_A - directions_norm * extend_length  # (N, 2)
     extended_B = batch_B + directions_norm * extend_length  # (N, 2)
-        # Round the coordinates to integers
-    extended_A = torch.round(extended_A).long()
-    extended_B = torch.round(extended_B).long()
+
+    # NOTE: In the original source code, this was rounded, but we concluded that
+    #       this was a mistake, so we changed it to floor instead. Please check
+    #       report if needed.
+    extended_A = torch.floor(extended_A).long()
+    extended_B = torch.floor(extended_B).long()
 
     extended_A[:, 0] = extended_A[:, 0].clamp(0, width - 1)
     extended_A[:, 1] = extended_A[:, 1].clamp(0, height - 1)

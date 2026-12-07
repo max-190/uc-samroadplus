@@ -292,7 +292,7 @@ class TopoNet(nn.Module):
         _,N,_ = tgt_points.shape
         mask_road_dim = mask_scores[:, 1, :, :]
 
-        line_features = self.extend_line_fn(src_points, tgt_points, mask_road_dim)#][B,N,64]
+        line_features = self.extend_line_fn(src_points, tgt_points, mask_road_dim, self.sample_inside, self.sample_outside)#][B,N,64]
         #line_features = F.relu(self.point_proj(line_features))
         offset_x = tgt_points - src_points
         ##ablation study
