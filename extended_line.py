@@ -1,9 +1,18 @@
 
+from collections.abc import Callable
+
 import numpy as np
 import torch
 
 
-def _extract_segment_features(x1, y1, x2, y2, image, num_points, strategy, strategy_kwargs=None):
+def _extract_segment_features(x1: torch.Tensor, # [B, N]
+                              y1: torch.Tensor, # [B, N]
+                              x2: torch.Tensor, # [B, N]
+                              y2: torch.Tensor, # [B, N]
+                              image: torch.Tensor, # [B, H, W]
+                              num_points: int,
+                              strategy: Callable[..., torch.Tensor],
+                              strategy_kwargs: dict | None = None):
     """
     Complete sampling pipeline for one line segment:
         1. Generate relative positions.
@@ -42,7 +51,14 @@ def _extract_segment_features(x1, y1, x2, y2, image, num_points, strategy, strat
 
 
 # Extended-line geometry
-def _extended_line(points1, points2, image, sample_n_inside=20, sample_n_outside=15, extend_length=8, strategy_name="uniform", strategy_kwargs=None):
+def _extended_line(points1: torch.Tensor, # [B, N, 2]
+                   points2: torch.Tensor, # [B, N, 2]
+                   image: torch.Tensor,   # [B, H, W]
+                   sample_n_inside: int = 20,
+                   sample_n_outside: int = 15,
+                   extend_length: int = 8,
+                   strategy_name: str = "uniform",
+                   strategy_kwargs: dict | None = None):
     """
     Shared extended-line pipeline.
     The selected strategy is applied separately to:
@@ -89,18 +105,20 @@ def _extended_line(points1, points2, image, sample_n_inside=20, sample_n_outside
     x1, y1 = points1[..., 0], points1[..., 1]
     x2, y2 = points2[..., 0], points2[..., 1]
 
+    strategy_fn = lambda **kwargs: _generate_positions(strategy_name, **kwargs, **strategy_kwargs)
+
     # Sample the three segments.
     # Segment 1: extended source -> source.
     features1 = _extract_segment_features(extend_x1, extend_y1, x1, y1, image, num_points=sample_n_outside,
-        strategy=lambda **kwargs: _generate_positions(strategy_name, **kwargs, **strategy_kwargs))
+        strategy=strategy_fn)
 
     # Segment 2: source -> target.
     features_inside = _extract_segment_features(x1, y1, x2, y2, image, num_points=sample_n_inside,
-        strategy=lambda **kwargs: _generate_positions(strategy_name, **kwargs, **strategy_kwargs))
+        strategy=strategy_fn)
 
     # Segment 3: target -> extended target.
     features2 = _extract_segment_features(x2, y2, extend_x2, extend_y2, image, num_points=sample_n_outside,
-        strategy=lambda **kwargs: _generate_positions(strategy_name, **kwargs, **strategy_kwargs))
+        strategy=strategy_fn)
 
     # Preserve original feature order.
     features = torch.cat([features1, features_inside, features2], dim=2)
