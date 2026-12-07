@@ -232,12 +232,18 @@ class BilinearSampler(nn.Module):
 class TopoNet(nn.Module):
     def __init__(self, config, feature_dim):
         super(TopoNet, self).__init__()
+
+        self.sample_inside = config.SAMPLE_POINTS_INSIDE
+        self.sample_outside = config.SAMPLE_POINTS_OUTSIDE
+
+        self.n_sample_points = 3 * (2 * self.sample_outside + self.sample_inside) + 2
+
         self.config = config
         self.hidden_dim = 128
         self.heads = 4
         self.num_attn_layers = 3
         self.feature_proj = nn.Linear(feature_dim, self.hidden_dim)
-        self.pair_proj = nn.Linear(2*self.hidden_dim+ 152 , self.hidden_dim)
+        self.pair_proj = nn.Linear(2*self.hidden_dim + self.n_sample_points, self.hidden_dim)
         # Create Transformer Encoder Layer
         encoder_layer = nn.TransformerEncoderLayer(
             d_model=self.hidden_dim ,
@@ -285,8 +291,6 @@ class TopoNet(nn.Module):
         tgt_points = points[batch_indices, pairs[:, :, 1]]
         _,N,_ = tgt_points.shape
         mask_road_dim = mask_scores[:, 1, :, :]
-
-
 
         line_features = self.extend_line_fn(src_points, tgt_points, mask_road_dim)#][B,N,64]
         #line_features = F.relu(self.point_proj(line_features))

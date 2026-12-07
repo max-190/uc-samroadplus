@@ -28,7 +28,7 @@ def _extract_segment_features(x1, y1, x2, y2, image, num_points, strategy, strat
     # Preserve the original implementation's truncation behaviour.
     x_interp = torch.clamp(x_interp.long(), min=0, max=W-1)
     y_interp = torch.clamp(y_interp.long(), min=0, max=H-1)
-    
+
     x_plus_1 = torch.clamp(x_interp + 1, max=W-1)
     y_plus_1 = torch.clamp(y_interp + 1, max=H-1)
 
@@ -55,7 +55,7 @@ def _extended_line(points1, points2, image, sample_n_inside=20, sample_n_outside
     """
     if strategy_kwargs is None:
         strategy_kwargs = {}
-    
+
     B, N, _ = points1.shape  # B: batch size, N: number of point pairs
     H, W = image.shape[-2:]
     height, width = H,W
@@ -88,15 +88,15 @@ def _extended_line(points1, points2, image, sample_n_inside=20, sample_n_outside
 
     # Sample the three segments.
     # Segment 1: extended source -> source.
-    features1 = _extract_segment_features(extend_x1, extend_y1, x1, y1, image, num_points=sample_n_outside, 
+    features1 = _extract_segment_features(extend_x1, extend_y1, x1, y1, image, num_points=sample_n_outside,
         strategy=lambda **kwargs: _generate_positions(strategy_name, **kwargs, **strategy_kwargs))
 
     # Segment 2: source -> target.
-    features_inside = _extract_segment_features(x1, y1, x2, y2, image, num_points=sample_n_inside, 
+    features_inside = _extract_segment_features(x1, y1, x2, y2, image, num_points=sample_n_inside,
         strategy=lambda **kwargs: _generate_positions(strategy_name, **kwargs, **strategy_kwargs))
 
     # Segment 3: target -> extended target.
-    features2 = _extract_segment_features(x2, y2, extend_x2, extend_y2, image, num_points=sample_n_outside, 
+    features2 = _extract_segment_features(x2, y2, extend_x2, extend_y2, image, num_points=sample_n_outside,
         strategy=lambda **kwargs: _generate_positions(strategy_name, **kwargs, **strategy_kwargs))
 
     # Preserve original feature order.
