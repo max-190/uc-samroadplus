@@ -3,6 +3,7 @@ from collections.abc import Callable
 
 import numpy as np
 import torch
+import torch.nn.functional as F
 
 
 def _extract_segment_features(x1: torch.Tensor, # [B, N]
@@ -94,10 +95,10 @@ def _extended_line(points1: torch.Tensor, # [B, N, 2]
     extended_A = torch.floor(extended_A).long()
     extended_B = torch.floor(extended_B).long()
 
-    extended_A[:, 0] = extended_A[:, 0].clamp(0, width - 1)
-    extended_A[:, 1] = extended_A[:, 1].clamp(0, height - 1)
-    extended_B[:, 0] = extended_B[:, 0].clamp(0, width - 1)
-    extended_B[:, 1] = extended_B[:, 1].clamp(0, height - 1)
+    extended_A[..., 0] = extended_A[..., 0].clamp(0, width - 1)
+    extended_A[..., 1] = extended_A[..., 1].clamp(0, height - 1)
+    extended_B[..., 0] = extended_B[..., 0].clamp(0, width - 1)
+    extended_B[..., 1] = extended_B[..., 1].clamp(0, height - 1)
 
     extend_x1,extend_y1 = extended_A[...,0],extended_A[...,1]
     extend_x2,extend_y2 = extended_B[...,0],extended_B[...,1]
@@ -202,15 +203,69 @@ def _bimodal_positions(num_points, device, dtype, peak=0.2, std=0.12):
     return positions
 
 # Mask-adaptive sampling
-def _edge_adaptive_positions(num_points, device, dtype, image, x1, y1, x2, y2, ):
+def _edge_adaptive_positions(num_points: int,
+                             device: torch.device,
+                             dtype: torch.dtype,
+                             image: torch.Tensor, # [B, H, W]
+                             x1: torch.Tensor, # [B, N]
+                             y1: torch.Tensor, # [B, N]
+                             x2: torch.Tensor, # [B, N]
+                             y2: torch.Tensor): # [B, N]
     """
     This should sample more densely in regions of high mask gradient or low mask value, but it is not implemented yet.
     """
     if num_points <= 0:
         raise ValueError("num_points must be greater than zero")
 
+    if num_points % 2 == 1:
+        raise ValueError("num_points must be an even number when using edge adaptive sampling")
 
-    return NotImplementedError("Edge-adaptive sampling is not implemented yet. This function is a placeholder for future development.")
+    B, H, W = image.shape
+    N = x1.shape[1]
+    num_sample_pairs = num_points // 2
+
+    probe_count = 2 * max(H, W) + 1 # For Global-Scale H==W, but it will work in general
+
+    t = torch.linspace(0.0, 1.0, probe_count, device=device, dtype=dtype).view(1, 1, probe_count)
+    t = t.expand(B, N, -1)
+
+    dx = x2 - x1
+    dy = y2 - y1
+
+    x = x1.unsqueeze(-1) + dx.unsqueeze(-1) * t
+    y = y1.unsqueeze(-1) + dy.unsqueeze(-1) * t
+
+    grid_x = (2.0 * x / (W - 1)) - 1.0 # Convert to range [-1, 1]
+    grid_y = (2.0 * y / (H - 1)) - 1.0
+    grid = torch.stack((grid_x, grid_y), dim=-1)
+    grid = grid.reshape(B, 1, N * probe_count, 2)
+
+    probs = F.grid_sample(image.float().unsqueeze(1), grid.float(), padding_mode="border", align_corners=True)
+    probs = probs.reshape(B, N, probe_count)
+
+    diffs = (probs[..., 1:] - probs[..., :-1]).abs() # Get diff in prob for each probe point and its neighbor
+
+    # Normalize by line length
+    line_length = torch.sqrt(dx.square() + dy.square())
+    probe_spacing = (line_length / (probe_count - 1)).unsqueeze(-1)
+    diffs /= probe_spacing.clamp_min(1e-6)
+
+    # Get highest diff pairs
+    topk = torch.topk(diffs, num_sample_pairs).indices
+    topk = topk.sort().values
+
+    t_probe_left = t[..., :-1].gather(-1, topk)
+    t_probe_right = t[..., 1:].gather(-1, topk)
+
+    midpoints = 0.5 * (t_probe_left + t_probe_right)
+    offset = (0.5 / line_length.clamp_min(1e-6)).unsqueeze(-1)
+
+    pos_left = (midpoints - offset).clamp(0.0, 1.0)
+    pos_right = (midpoints + offset).clamp(0.0, 1.0)
+
+    positions = torch.stack((pos_left, pos_right), dim=-1).flatten(-2)
+
+    return positions.sort().values # Ensure points are ordered on the line
 
 # Strategy registry
 

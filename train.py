@@ -16,7 +16,7 @@ from lightning.pytorch.loggers import CSVLogger
 from pytorch_lightning.loggers import WandbLogger
 from torch.utils.data import DataLoader
 
-from dataset import SatMapDataset, graph_collate_fn, TileBatchSampler
+from dataset import SatMapDataset, TileBatchSampler, graph_collate_fn
 from model import SAMRoadplus
 from utils import load_config
 
