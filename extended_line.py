@@ -212,7 +212,12 @@ def _edge_adaptive_positions(num_points: int,
                              x2: torch.Tensor, # [B, N]
                              y2: torch.Tensor): # [B, N]
     """
-    This should sample more densely in regions of high mask gradient or low mask value, but it is not implemented yet.
+    Sample point pairs on either side of stark difference in the road mask.
+
+    TODO
+    ----
+    Lower bound on difference, if not enough pairs, sample uniformly.
+
     """
     if num_points <= 0:
         raise ValueError("num_points must be greater than zero")
@@ -226,24 +231,29 @@ def _edge_adaptive_positions(num_points: int,
 
     probe_count = 2 * max(H, W) + 1 # For Global-Scale H==W, but it will work in general
 
+    # Relative probe positions
     t = torch.linspace(0.0, 1.0, probe_count, device=device, dtype=dtype).view(1, 1, probe_count)
     t = t.expand(B, N, -1)
 
     dx = x2 - x1
     dy = y2 - y1
 
+    # Map probe locations between source and target nodes to [0, 1]
     x = x1.unsqueeze(-1) + dx.unsqueeze(-1) * t
     y = y1.unsqueeze(-1) + dy.unsqueeze(-1) * t
 
-    grid_x = (2.0 * x / (W - 1)) - 1.0 # Convert to range [-1, 1]
+    # Convert to range [-1, 1] as expected by torch.grid_sample
+    grid_x = (2.0 * x / (W - 1)) - 1.0
     grid_y = (2.0 * y / (H - 1)) - 1.0
     grid = torch.stack((grid_x, grid_y), dim=-1)
-    grid = grid.reshape(B, 1, N * probe_count, 2)
 
+    # Sample the road mask given the probe coordinates
+    grid = grid.reshape(B, 1, N * probe_count, 2)
     probs = F.grid_sample(image.float().unsqueeze(1), grid.float(), padding_mode="border", align_corners=True)
     probs = probs.reshape(B, N, probe_count)
 
-    diffs = (probs[..., 1:] - probs[..., :-1]).abs() # Get diff in prob for each probe point and its neighbor
+    # Get diff in prob for each probe point and its neighbor
+    diffs = (probs[..., 1:] - probs[..., :-1]).abs()
 
     # Normalize by line length
     line_length = torch.sqrt(dx.square() + dy.square())
@@ -254,18 +264,21 @@ def _edge_adaptive_positions(num_points: int,
     topk = torch.topk(diffs, num_sample_pairs).indices
     topk = topk.sort().values
 
+    # Gather left and right probe locations of highest diff pairs
     t_probe_left = t[..., :-1].gather(-1, topk)
     t_probe_right = t[..., 1:].gather(-1, topk)
 
+    # Calculate middle (assume this is the point of highest diff)
     midpoints = 0.5 * (t_probe_left + t_probe_right)
     offset = (0.5 / line_length.clamp_min(1e-6)).unsqueeze(-1)
 
+    # Actual sample position will be one pixel left and right of midpoint
     pos_left = (midpoints - offset).clamp(0.0, 1.0)
     pos_right = (midpoints + offset).clamp(0.0, 1.0)
 
     positions = torch.stack((pos_left, pos_right), dim=-1).flatten(-2)
 
-    return positions.sort().values # Ensure points are ordered on the line
+    return positions.sort().values # Ensure sampled points are ordered on the line
 
 # Strategy registry
 
