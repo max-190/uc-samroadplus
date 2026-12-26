@@ -629,7 +629,8 @@ class SAMRoadplus(pl.LightningModule):
 
         if torch.any(torch.isnan(loss)):
             print("NaN detected in loss. Using default loss value.")
-            loss = None # NOTE: This supposedly only works on a single GPU
+            return None # NOTE: This supposedly only works on a single GPU
+        # Also don't log when None
         self.log('train_mask_loss', mask_loss, on_step=True, on_epoch=False, prog_bar=True)
         self.log('train_topo_loss', topo_loss, on_step=True, on_epoch=False, prog_bar=True)
         self.log('train_loss', loss, on_step=True, on_epoch=False, prog_bar=True)
