@@ -64,4 +64,5 @@ if __name__ == "__main__":
         precision=args.precision,
         # profiler=profiler
         )
-    trainer.test(net, dataloaders=val_loader, ckpt_path=args.checkpoint)
+    res = trainer.test(net, dataloaders=val_loader, ckpt_path=args.checkpoint)
+    print(res)
