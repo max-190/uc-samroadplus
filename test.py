@@ -41,7 +41,7 @@ if __name__ == "__main__":
 
     net = SAMRoadplus(config)
 
-    val_ds = SatMapDataset(config, is_train=False, dev_run=False)
+    val_ds = SatMapDataset(config, split="val", dev_run=False, lazy_load=True)
 
     val_loader = DataLoader(
         val_ds,
