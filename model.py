@@ -514,9 +514,9 @@ class SAMRoadplus(pl.LightningModule):
         self.road_iou = BinaryJaccardIndex(threshold=0.5)
         self.topo_f1 = F1Score(task='binary', threshold=0.5, ignore_index=-1)
         # testing only, not used in training
-        self.keypoint_pr_curve = BinaryPrecisionRecallCurve(ignore_index=-1)
-        self.road_pr_curve = BinaryPrecisionRecallCurve(ignore_index=-1)
-        self.topo_pr_curve = BinaryPrecisionRecallCurve(ignore_index=-1)
+        self.keypoint_pr_curve = BinaryPrecisionRecallCurve(thresholds=200, ignore_index=-1)
+        self.road_pr_curve = BinaryPrecisionRecallCurve(thresholds=200, ignore_index=-1)
+        self.topo_pr_curve = BinaryPrecisionRecallCurve(thresholds=200, ignore_index=-1)
         if self.config.NO_SAM:
             return
         with open(config.SAM_CKPT_PATH, "rb") as f:
