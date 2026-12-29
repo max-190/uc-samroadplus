@@ -15,7 +15,7 @@ from dataset import SatMapDataset, graph_collate_fn
 from model import SAMRoadplus
 from utils import load_config
 
-os.environ['CUDA_VISIBLE_DEVICES'] = ''
+os.environ['CUDA_VISIBLE_DEVICES'] = '0,1'
 
 parser = ArgumentParser()
 parser.add_argument(
