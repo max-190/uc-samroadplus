@@ -203,14 +203,7 @@ def _bimodal_positions(num_points, device, dtype, peak=0.2, std=0.12):
     return positions
 
 # Mask-adaptive sampling
-def _edge_adaptive_positions(num_points: int,
-                             device: torch.device,
-                             dtype: torch.dtype,
-                             image: torch.Tensor, # [B, H, W]
-                             x1: torch.Tensor, # [B, N]
-                             y1: torch.Tensor, # [B, N]
-                             x2: torch.Tensor, # [B, N]
-                             y2: torch.Tensor): # [B, N]
+def _edge_adaptive_positions(num_points: int, device: torch.device, dtype: torch.dtype, image: torch.Tensor, x1: torch.Tensor, y1: torch.Tensor, x2: torch.Tensor, y2: torch.Tensor): # [B, N]
     """
     Sample point pairs on either side of stark difference in the road mask.
 

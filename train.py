@@ -3,7 +3,6 @@ os.environ['CUDA_VISIBLE_DEVICES'] = '0,1' # Set the GPU devices to be used for 
 
 from argparse import ArgumentParser
 
-# import wandb
 import lightning.pytorch as pl
 import numpy as np
 import torch
@@ -63,6 +62,7 @@ if __name__ == "__main__":
     #     # disable wandb if debugging
     #     mode='disabled' # if dev_run else None
     # )
+    
     # Good when model architecture/input shape are fixed.
     torch.backends.cudnn.benchmark = True
     torch.backends.cudnn.enabled = True

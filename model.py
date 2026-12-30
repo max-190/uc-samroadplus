@@ -142,21 +142,11 @@ class BilinearSampler(nn.Module):
         # mask_scores[1] + mask_scores[0].
         score_map = mask_scores[:, 0] + mask_scores[:, 1]
 
-        batch_indices = torch.arange(
-            B,
-            device=mask_scores.device,
-        ).view(B, 1, 1)
+        batch_indices = torch.arange(B, device=mask_scores.device).view(B, 1, 1)
 
-        candidate_scores = score_map[
-            batch_indices,
-            safe_x,
-            safe_y,
-        ]
+        candidate_scores = score_map[batch_indices, safe_x, safe_y]
 
-        candidate_scores = candidate_scores.masked_fill(
-            ~valid,
-            torch.finfo(candidate_scores.dtype).min,
-        )
+        candidate_scores = candidate_scores.masked_fill(~valid, torch.finfo(candidate_scores.dtype).min)
 
         # First maximum wins, preserving the original row-major
         # tie-breaking order.
@@ -174,15 +164,10 @@ class BilinearSampler(nn.Module):
             index=best_idx.unsqueeze(-1),
         ).squeeze(-1)
 
-        target_points = torch.stack(
-            [best_x, best_y],
-            dim=-1,
-        ).to(dtype=sample_points.dtype)
+        target_points = torch.stack([best_x, best_y], dim=-1, ).to(dtype=sample_points.dtype)
 
         # Preserve the special treatment of (0, 0).
-        zero_points = (
-            sample_points == 0
-        ).all(dim=-1, keepdim=True)
+        zero_points = (sample_points == 0).all(dim=-1, keepdim=True)
 
         target_points = torch.where(
             zero_points,
@@ -191,9 +176,7 @@ class BilinearSampler(nn.Module):
         )
 
         # Sample target features.
-        target_grid = (
-            target_points / self.config.PATCH_SIZE
-        ) * 2.0 - 1.0
+        target_grid = (target_points / self.config.PATCH_SIZE) * 2.0 - 1.0
 
         target_grid = target_grid.unsqueeze(2)
 
@@ -204,14 +187,10 @@ class BilinearSampler(nn.Module):
             align_corners=False,
         )
 
-        sampled_target = (
-            sampled_target.squeeze(-1).permute(0, 2, 1)
-        )
+        sampled_target = (sampled_target.squeeze(-1).permute(0, 2, 1))
 
         # Sample source features at the original coordinates.
-        source_grid = (
-            sample_points / self.config.PATCH_SIZE
-        ) * 2.0 - 1.0
+        source_grid = (sample_points / self.config.PATCH_SIZE) * 2.0 - 1.0
 
         source_grid = source_grid.unsqueeze(2)
 
@@ -222,9 +201,7 @@ class BilinearSampler(nn.Module):
             align_corners=False,
         )
 
-        sampled_source = (
-            sampled_source.squeeze(-1).permute(0, 2, 1)
-        )
+        sampled_source = (sampled_source.squeeze(-1).permute(0, 2, 1))
 
         return sampled_target, target_points, sampled_source
 
@@ -629,7 +606,9 @@ class SAMRoadplus(pl.LightningModule):
 
         if torch.any(torch.isnan(loss)):
             print("NaN detected in loss. Using default loss value.")
-            return None # NOTE: This supposedly only works on a single GPU
+            # loss = torch.nan_to_num(loss, nan=0.0)
+            loss = None # NOTE: This supposedly only works on a single GPU
+            return loss
         # Also don't log when None
         self.log('train_mask_loss', mask_loss, on_step=True, on_epoch=False, prog_bar=True)
         self.log('train_topo_loss', topo_loss, on_step=True, on_epoch=False, prog_bar=True)
